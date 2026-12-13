@@ -271,9 +271,16 @@ defmodule OpenPlaatoKeg.KegDataProcessor do
     # forever once the device stops reporting, with no way to tell it apart
     # from a current one. Stamp it with the same timestamp used to compute
     # it, so readers can tell a fresh value from a stale leftover.
+    # Per-airlock temperature offset (sensor reads warm next to the board).
+    # The corrected value is what gets stored, logged, charted and forwarded;
+    # the original reading is kept as temperature_raw.
+    raw_temperature = Keyword.get(data, :airlock_temperature)
+    temperature = OpenPlaatoKeg.AirlockTemperature.correct(id, raw_temperature)
+
     airlock_fields =
       []
-      |> append_field(:temperature, Keyword.get(data, :airlock_temperature))
+      |> append_field(:temperature, temperature)
+      |> append_field(:temperature_raw, raw_temperature)
       |> append_field(:bubbles_per_min, bpm && to_string(bpm))
       |> append_field(
         :bubbles_per_min_updated_at,
@@ -284,8 +291,8 @@ defmodule OpenPlaatoKeg.KegDataProcessor do
     if id && airlock_fields != [] do
       AirlockData.publish(id, airlock_fields)
       OpenPlaatoKeg.WebSocketHandler.publish_airlock(id, airlock_fields)
-      OpenPlaatoKeg.Grainfather.maybe_send(id, Keyword.get(data, :airlock_temperature), bpm && to_string(bpm))
-      OpenPlaatoKeg.Brewfather.maybe_send(id, Keyword.get(data, :airlock_temperature), bpm && to_string(bpm), bubble_total)
+      OpenPlaatoKeg.Grainfather.maybe_send(id, temperature, bpm && to_string(bpm))
+      OpenPlaatoKeg.Brewfather.maybe_send(id, temperature, bpm && to_string(bpm), bubble_total)
 
       log_data =
         %{
