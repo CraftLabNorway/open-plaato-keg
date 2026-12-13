@@ -501,7 +501,8 @@ defmodule OpenPlaatoKeg.HttpRouter do
     airlock_id = conn.params["id"]
     params = conn.body_params || %{}
 
-    temperature = parse_airlock_value(params["temperature"])
+    raw_temperature = parse_airlock_value(params["temperature"])
+    temperature = OpenPlaatoKeg.AirlockTemperature.correct(airlock_id, raw_temperature)
     bubbles_per_min = parse_airlock_value(params["bubbles_per_min"])
 
     cond do
@@ -512,6 +513,7 @@ defmodule OpenPlaatoKeg.HttpRouter do
         data =
           []
           |> maybe_append(:temperature, temperature)
+          |> maybe_append(:temperature_raw, raw_temperature)
           |> maybe_append(:bubbles_per_min, bubbles_per_min)
 
         AirlockData.publish(airlock_id, data)
@@ -546,6 +548,32 @@ defmodule OpenPlaatoKeg.HttpRouter do
     WebSocketHandler.publish_airlock(airlock_id, [{:label, value}])
 
     json_response(conn, 200, %{status: "ok", command: "airlock_label", value: value})
+  end
+
+  # Temperature offset for an airlock, added to every new reading on the server
+  # (e.g. -3.0 when the sensor reads 3 degrees warm next to the electronics).
+  # Same unit the device reports (normally °C). Empty string or 0 clears it.
+  # Applies to new readings only; already logged history is not rewritten.
+  post "api/airlocks/:id/temperature-offset" do
+    airlock_id = conn.params["id"]
+    max = OpenPlaatoKeg.AirlockTemperature.max_abs_offset()
+
+    case OpenPlaatoKeg.AirlockTemperature.parse_offset((conn.body_params || %{})["value"]) do
+      {:ok, offset} ->
+        value = if offset == 0.0, do: "", else: to_string(offset)
+
+        AirlockData.publish(airlock_id, [{:temperature_offset, value}])
+        WebSocketHandler.publish_airlock(airlock_id, [{:temperature_offset, value}])
+
+        json_response(conn, 200, %{
+          status: "ok",
+          command: "airlock_temperature_offset",
+          value: value
+        })
+
+      :error ->
+        json_response(conn, 400, %{error: "Offset must be a number between -#{max} and #{max}"})
+    end
   end
 
   # Brew details for an airlock (beer style, brew date, OG, FG), like Brew details on kegs.
